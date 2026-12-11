@@ -84,7 +84,7 @@ Back up `priv_validator_key.json` once, offline. Never restore it onto a second 
 | --- | --- |
 | Health check | `sudo ./node/status.sh` |
 | Logs | `journalctl -u upsided -f` |
-| Stage a governance upgrade | `sudo ./node/stage-upgrade.sh <plan> <url> <sha256>` |
+| Governance upgrades | automatic: `upside-autostage.timer` stages the binary named in the on-chain plan (checksum required) and posts to Telegram. Check now: `sudo upside-auto-stage --dry-run`. By hand: `sudo ./node/stage-upgrade.sh <plan> <url> <sha256>` |
 | Report now / dry run | `sudo upside-daily-report` / `sudo upside-daily-report --dry-run` |
 | Network exporter | `journalctl -u upside-exporter -n 50` · `curl -s 127.0.0.1:9101/metrics \| head` |
 | Rewards, withdraw, unjail, vote | `./wallet/operator.sh status|withdraw|unjail|vote` (operator's own machine, never the server) |
