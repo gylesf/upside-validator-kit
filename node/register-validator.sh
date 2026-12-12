@@ -63,6 +63,8 @@ params="$(q staking params)" || die "Couldn't read staking settings from this no
 DENOM="$(jq -r '.params.bond_denom' <<<"$params")"
 [ "$DENOM" = "aup" ] || die "Unexpected bond denom '$DENOM'"
 MIN_RATE="$(jq -r '.params.min_commission_rate // "0"' <<<"$params")"
+# Decimals come back either as "0.05" or as raw 18-decimal integers ("50000000000000000").
+MIN_RATE="$(py 'import sys; from decimal import Decimal as D; v=sys.argv[1]; print(D(v) if "." in v else D(v)/D(10)**18)' "$MIN_RATE")"
 MAX_VALS="$(jq -r '.params.max_validators' <<<"$params")"
 vals="$(q staking validators --page-limit 500)" || die "Couldn't read the validator list from this node"
 BONDED="$(jq '[.validators[] | select(.status=="BOND_STATUS_BONDED")] | length' <<<"$vals")"
@@ -91,7 +93,8 @@ jq -n --argjson pk "$PUBKEY" --arg amt "${STAKE}aup" --arg m "$VALIDATOR_LABEL" 
 
 BASE="$(q feemarket base-fee 2>/dev/null | jq -r '.base_fee // "0"' || echo 0)"
 MINGP="$(q feemarket params 2>/dev/null | jq -r '.params.min_gas_price // "0"' || echo 0)"
-GP="$(py 'import sys,math; from decimal import Decimal as D; v=max(D(sys.argv[1]),D(sys.argv[2])); print(max(1, math.ceil(v*D("1.5"))))' "$BASE" "$MINGP")"
+# Upside transactions in practice pay 10000 aup per gas; never go below that.
+GP="$(py 'import sys,math; from decimal import Decimal as D; f=lambda v: D(v) if "." in v else D(v); v=max(f(sys.argv[1]),f(sys.argv[2])); print(max(int(sys.argv[3]), math.ceil(v*D("1.5"))))' "$BASE" "$MINGP" "${GAS_PRICE_FLOOR:-10000}")"
 TX=(tx staking create-validator "$J" --chain-id "$CHAIN_ID" "${C[@]}" --gas-prices "${GP}aup")
 
 # Simulate on this node with no key: build the unsigned transaction, then ask the
@@ -138,7 +141,7 @@ PYSIM
 )" || { errs "$(cat "$T/err")"; die "The chain would reject this transaction (see above)"; }
 [[ "$EST" =~ ^[1-9][0-9]*$ ]] || die "Couldn't read the gas estimate"
 GAS=$(( EST * 14 / 10 ))
-FEE_UP="$(py 'import sys; print(f"{int(sys.argv[1])*int(sys.argv[2])/1e18:.6f}")' "$GAS" "$GP")"
+FEE_UP="$(py 'import sys; from decimal import Decimal as D; print(f"{D(int(sys.argv[1])*int(sys.argv[2]))/D(10)**18:.12f}".rstrip("0"))' "$GAS" "$GP")"
 
 up() { py 'import sys; print(f"{int(sys.argv[1])/1e18:,.2f}")' "$1"; }
 pct() { py 'import sys; from decimal import Decimal as D; print(f"{(D(sys.argv[1])*100).normalize():f}%")' "$1"; }
@@ -157,7 +160,7 @@ echo
 
 if [ "$MODE" = check ]; then
   log "Other validators' commission (now / max / max change a day)"
-  jq -r 'def p: (tonumber*10000|round/100|tostring)+"%";
+  jq -r 'def dec: if test("[.]") then tonumber else tonumber/1e18 end; def p: (dec*10000|round/100|tostring)+"%";
     .validators | sort_by(.tokens | length, .) | reverse | .[] |
     "  \(.description.moniker[0:18] | . + (" " * (19 - length)))\(.commission.commission_rates | "\(.rate|p) / \(.max_rate|p) / \(.max_change_rate|p)")\(if .jailed then "  jailed" else "" end)"' <<<"$vals"
   echo
