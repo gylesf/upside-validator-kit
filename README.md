@@ -38,9 +38,10 @@ sudo ./node/init-node.sh validator
 sudo ./node/status.sh                               # repeat until "catching up : false"
 sudo ./node/after-sync.sh
 
-# 3. monitoring on the same server (asks for the Telegram token, Slack webhook, Healthchecks URL)
+# 3. monitoring on the same server (asks for the Telegram token, Slack webhook, Healthchecks URL;
+#    Enter skips any of them, and re-running later asks again for what is missing)
 cp kit.env.example kit.env && nano kit.env         # VALOPER and VALIDATOR_LABEL
-sudo ./monitor/setup-monitor.sh
+sudo ./monitor/setup-monitor.sh                     # optional: --chat <telegram group id>, skips the /start step
 sudo ./monitor/test-alert.sh
 sudo systemctl start upside-report
 
