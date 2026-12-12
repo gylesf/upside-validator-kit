@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily validator report to Telegram and/or Slack.
+# Validator status report to Telegram and/or Slack (twice a day by default).
 # Installed by setup-monitor.sh as /usr/local/bin/upside-daily-report and run by
 # the upside-report.timer. Run by hand any time:  sudo upside-daily-report
 #   --dry-run   print the message instead of sending it
@@ -87,7 +87,7 @@ elif [ -n "$alerts" ] || awk -v s="${signed:-1}" 'BEGIN { exit !(s < 0.99) }'; t
 else head="🟢 All good"
 fi
 
-msg="<b>Upside validator · daily report</b>
+msg="<b>Upside validator · status report</b>
 <i>${VALIDATOR_LABEL:-validator} · $(date -u '+%a %d %b %Y, %H:%M UTC')</i>
 
 <b>${head}</b>
