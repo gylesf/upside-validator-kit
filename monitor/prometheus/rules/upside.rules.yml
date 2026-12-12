@@ -1,0 +1,240 @@
+# Alert rules for an Upside mainnet validator.
+# Severity: critical = act now (repeats hourly); warning = look today (repeats 6h);
+#           info = for awareness (repeats daily).
+# Mainnet slashing (checked 11 Dec 2026): jailed after missing 50% of a
+# 172,800-block window (~5.5 days of total downtime); downtime slash 0.5%,
+# double-sign slash 1% + permanent tombstone.
+
+groups:
+  - name: upside-validator
+    rules:
+      - alert: ValidatorJailed
+        expr: cosmos_validator_watcher_is_jailed == 1
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Validator {{ $labels.name }} is JAILED"
+          description: "It has been removed from the active set and earns nothing. Fix the cause (node down, disk, peers), wait out the jail time, then send an unjail transaction from the operator wallet (runbook: Downtime and unjailing)."
+
+      - alert: ValidatorDown
+        expr: cosmos_validator_watcher_consecutive_missed_blocks >= 60
+        labels: {severity: critical}
+        annotations:
+          summary: "Validator {{ $labels.name }} has missed {{ $value }} blocks in a row"
+          description: "About {{ $value | humanize }} blocks (~6 s each) without a signature. Check the validator machine and its node service now."
+
+      - alert: ValidatorMissingBlocks
+        expr: cosmos_validator_watcher_consecutive_missed_blocks >= 10 and cosmos_validator_watcher_consecutive_missed_blocks < 60
+        labels: {severity: warning}
+        annotations:
+          summary: "Validator {{ $labels.name }} is missing blocks ({{ $value }} in a row)"
+          description: "Short streaks happen after restarts. If this keeps growing it becomes ValidatorDown."
+
+      - alert: DowntimeAllowanceHalfUsed
+        expr: |
+          cosmos_validator_watcher_missed_blocks_window
+            / on(chain_id) group_left()
+          (cosmos_validator_watcher_signed_blocks_window * (1 - cosmos_validator_watcher_min_signed_blocks_per_window))
+            > 0.5
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.name }} has used {{ $value | humanizePercentage }} of its downtime allowance"
+          description: "At 100% the validator is jailed and slashed 0.5%. Keep it signing until the window rolls forward."
+
+      - alert: DowntimeAllowanceQuarterUsed
+        expr: |
+          cosmos_validator_watcher_missed_blocks_window
+            / on(chain_id) group_left()
+          (cosmos_validator_watcher_signed_blocks_window * (1 - cosmos_validator_watcher_min_signed_blocks_per_window))
+            > 0.25
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.name }} has used {{ $value | humanizePercentage }} of its downtime allowance"
+          description: "Missed blocks are adding up in the current slashing window. Worth a look today."
+
+      - alert: ValidatorNotBonded
+        expr: cosmos_validator_watcher_is_bonded == 0 and cosmos_validator_watcher_is_jailed == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Validator {{ $labels.name }} is not in the active set"
+          description: "Registered but not bonded, so it is not signing or earning. Either stake is too low for a seat or the registration is still pending."
+
+      - alert: StakeDecreased
+        expr: cosmos_validator_watcher_tokens < (cosmos_validator_watcher_tokens offset 30m) * 0.999
+        labels: {severity: warning}
+        annotations:
+          summary: "Stake on {{ $labels.name }} dropped in the last 30 minutes"
+          description: "Now {{ $value | humanize }} UP. Either a delegator undelegated or the validator was slashed. Check the explorer."
+
+      # Sent once per delegation (no "resolved" follow-up): see the notify-once route.
+      - alert: StakeIncreased
+        expr: cosmos_validator_watcher_tokens - (cosmos_validator_watcher_tokens offset 30m) >= 1
+        labels: {severity: info}
+        annotations:
+          summary: "New stake on {{ $labels.name }}: +{{ $value | humanize }} UP"
+          description: 'Total stake is now {{ with query "max(cosmos_validator_watcher_tokens)" }}{{ . | first | value | humanize }}{{ end }} UP. Once it is over 500,000 UP, run /verify start in the Upside Discord.'
+
+      - alert: UpgradeScheduled
+        expr: cosmos_validator_watcher_upgrade_plan > 0
+        labels: {severity: info}
+        annotations:
+          summary: "Chain upgrade {{ $labels.version }} scheduled at height {{ $labels.block }}"
+          description: "Stage the approved binary on the validator and sentry before that height: sudo ./node/stage-upgrade.sh {{ $labels.version }} <url> <sha256>. Cosmovisor then switches automatically."
+
+      - alert: UpgradeImminent
+        expr: (cosmos_validator_watcher_upgrade_plan - on(chain_id) group_left() max by (chain_id) (cosmos_validator_watcher_block_height)) < 3000
+        labels: {severity: warning}
+        annotations:
+          summary: "Upgrade {{ $labels.version }} is under ~5 hours away"
+          description: "Fewer than 3,000 blocks to height {{ $labels.block }}. Make sure the new binary is staged on every node."
+
+      - alert: UpgradeNotStaged
+        expr: max(upside_upgrade_scheduled) == 1 and on() max(upside_upgrade_staged) == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "A software upgrade is scheduled but its binary isn't ready"
+          description: "The automatic stager couldn't prepare it (see the Telegram message from it, or: sudo upside-auto-stage). Stage it by hand with ./node/stage-upgrade.sh before the upgrade height."
+
+      - alert: UpgradeImminentNotStaged
+        expr: (max(upside_upgrade_height) - on() max(cometbft_consensus_height{role="validator"})) < 3000 and on() max(upside_upgrade_staged) == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Upgrade in under ~5 hours and the new binary is NOT staged"
+          description: "At the upgrade height the node will stop and wait for the new binary, missing every block until it has it. Stage it now: sudo ./node/stage-upgrade.sh <plan> <url> <sha256>"
+
+      - alert: GovernanceVoteOpen
+        expr: cosmos_validator_watcher_vote == 0
+        for: 10m
+        labels: {severity: info}
+        annotations:
+          summary: "Proposal {{ $labels.proposal_id }} is open and {{ $labels.name }} has not voted"
+          description: "Validators are expected to vote. Read it on explorer.mainnet.upside.net/proposals and vote from the operator wallet."
+
+  - name: upside-nodes
+    rules:
+      - alert: HostDown
+        expr: up{job="node"} == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.role }} machine is unreachable"
+          description: "Monitoring can't reach {{ $labels.instance }} over Tailscale for 3 minutes. The machine may be down, rebooting, or off the tailnet."
+
+      - alert: NodeProcessDown
+        expr: up{job="cometbft"} == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "Upside node on the {{ $labels.role }} is not running"
+          description: "No metrics from the node process. On the machine: sudo systemctl status upsided ; journalctl -u upsided -n 100"
+
+      - alert: NodeHeightStuck
+        expr: changes(cometbft_consensus_height[5m]) == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Block height on the {{ $labels.role }} hasn't moved for 7 minutes"
+          description: "Either this node is stuck or the whole chain is halted (for example at an upgrade height). Compare with explorer.mainnet.upside.net."
+
+      - alert: NodeBehind
+        expr: scalar(max(cosmos_validator_watcher_block_height)) - cometbft_consensus_height > 20
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.role }} node is {{ $value }} blocks behind the network"
+          description: "Usually peers or disk speed. Check: sudo ./node/status.sh"
+
+      - alert: ValidatorNoPeers
+        expr: cometbft_p2p_peers{role="validator"} < 1
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "Validator has no peers"
+          description: "It cannot receive or send votes. Check the sentry and Tailscale on both machines."
+
+      - alert: LowPeers
+        expr: (cometbft_p2p_peers{role="validator"} < 2) or (cometbft_p2p_peers{role="sentry"} < 3)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.role }} has only {{ $value }} peer(s)"
+          description: "Connectivity is thin; one more failure would isolate it."
+
+      - alert: DiskSpaceLow
+        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs",mountpoint!~"/boot.*"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs",mountpoint!~"/boot.*"} < 0.20
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.role }} disk {{ $labels.mountpoint }} has {{ $value | humanizePercentage }} free"
+          description: "Plan more space before it fills. A full disk stops the node."
+
+      - alert: DiskSpaceCritical
+        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs",mountpoint!~"/boot.*"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs",mountpoint!~"/boot.*"} < 0.08
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.role }} disk {{ $labels.mountpoint }} is almost full ({{ $value | humanizePercentage }} free)"
+          description: "The node will stop when the disk fills. Add space now."
+
+      - alert: MemoryHigh
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.role }} is low on memory ({{ $value | humanizePercentage }} free)"
+          description: "Sustained memory pressure can crash the node."
+
+      - alert: CPUHigh
+        expr: 1 - avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.90
+        for: 20m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.role }} CPU above 90% for 20 minutes"
+          description: "A busy CPU delays votes and causes missed blocks."
+
+      - alert: ClockNotSynced
+        expr: node_timex_sync_status == 0 or abs(node_timex_offset_seconds) > 0.5
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.role }} clock is out of sync"
+          description: "Consensus depends on accurate time. Check: chronyc tracking"
+
+  - name: upside-monitoring
+    rules:
+      - alert: WatcherDown
+        expr: up{job="watcher"} == 0 or sum(cosmos_validator_watcher_node_synced) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Validator watcher has no working RPC"
+          description: "Missed-block and jail alerts are blind until this is fixed. On the monitor: docker compose -f /opt/upside-monitor/docker-compose.yml logs watcher"
+
+      - alert: NetworkExporterDown
+        expr: up{job="upside-exporter"} == 0 or max(upside_exporter_up) == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Network & earnings exporter can't read the chain"
+          description: "The network dashboard and earnings totals are frozen until this is fixed. Validator alerts still work. Check: journalctl -u upside-exporter -n 50"
+
+      - alert: RewardsNotGrowing
+        expr: sum(increase(upside_own_earned_up_total[2h])) <= 0 and on() max(cosmos_validator_watcher_is_bonded) == 1
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Your rewards haven't grown for over 2 hours"
+          description: "The validator is bonded but nothing new has been earned. Check that VALOPER in kit.env is your validator and that the exporter is reading the chain (journalctl -u upside-exporter -n 50)."
+
+      # Always firing. Alertmanager pings the dead-man's switch with it every
+      # 5 minutes; if the pings stop, Healthchecks.io alerts you.
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: none}
+        annotations:
+          summary: "Monitoring pipeline heartbeat"
+          description: "Not a problem. Used for the dead-man's switch."
