@@ -63,7 +63,7 @@ DENOM="$(jq -r '.params.bond_denom' <<<"$params")"
 [ "$DENOM" = "aup" ] || die "Unexpected bond denom '$DENOM'"
 MIN_RATE="$(jq -r '.params.min_commission_rate // "0"' <<<"$params")"
 MAX_VALS="$(jq -r '.params.max_validators' <<<"$params")"
-vals="$(q staking validators --limit 500)" || die "Couldn't read the validator list from this node"
+vals="$(q staking validators --page-limit 500)" || die "Couldn't read the validator list from this node"
 BONDED="$(jq '[.validators[] | select(.status=="BOND_STATUS_BONDED")] | length' <<<"$vals")"
 LOWEST="$(jq -r '[.validators[] | select(.status=="BOND_STATUS_BONDED") | .tokens] | min_by(length, .) // "0"' <<<"$vals")"
 
@@ -93,9 +93,10 @@ MINGP="$(q feemarket params 2>/dev/null | jq -r '.params.min_gas_price // "0"' |
 GP="$(py 'import sys,math; from decimal import Decimal as D; v=max(D(sys.argv[1]),D(sys.argv[2])); print(max(1, math.ceil(v*D("1.5"))))' "$BASE" "$MINGP")"
 TX=(tx staking create-validator "$J" --chain-id "$CHAIN_ID" "${C[@]}" --gas-prices "${GP}aup")
 
-sim="$("$bin" "${TX[@]}" --from "$ACC" --dry-run --gas auto 2>&1)" || { echo "$sim" | tail -5 >&2; die "The chain would reject this transaction (see above)"; }
+errs() { grep -v -E '^[[:space:]]+-|^(Usage|Flags|Global Flags|Examples|Where)|^[[:space:]]*$|^  upsided|^[{}]|^[[:space:]]+"|^\$ |^where ' <<<"$1" | head -4 >&2; }
+sim="$("$bin" "${TX[@]}" --from "$ACC" --dry-run --gas auto 2>&1)" || { errs "$sim"; die "The chain would reject this transaction (see above)"; }
 EST="$(grep -o -E 'gas estimate: [0-9]+' <<<"$sim" | grep -o -E '[0-9]+$' || true)"
-[ -n "$EST" ] || { echo "$sim" | tail -5 >&2; die "Couldn't read the gas estimate"; }
+[ -n "$EST" ] || { errs "$sim"; die "Couldn't read the gas estimate"; }
 GAS=$(( EST * 14 / 10 ))
 FEE_UP="$(py 'import sys; print(f"{int(sys.argv[1])*int(sys.argv[2])/1e18:.6f}")' "$GAS" "$GP")"
 
