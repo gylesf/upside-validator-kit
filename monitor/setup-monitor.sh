@@ -212,6 +212,10 @@ route:
       group_wait: 0s
       group_interval: 1m
       repeat_interval: 5m
+    - matchers: [alertname="StakeIncreased"]
+      receiver: notify-once
+      group_wait: 0s
+      repeat_interval: 720h
     - matchers: [severity="critical"]
       receiver: notify
       repeat_interval: 1h
@@ -226,27 +230,30 @@ inhibit_rules:
     equal: [role]
 
 receivers:
-  - name: notify
 EOF
-  if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
-    cat <<EOF
+  for rcv in notify notify-once; do
+    resolved=true; [ "$rcv" = notify-once ] && resolved=false
+    echo "  - name: $rcv"
+    if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+      cat <<EOF
     telegram_configs:
       - bot_token: '${TELEGRAM_BOT_TOKEN}'
         chat_id: ${TELEGRAM_CHAT_ID}
         parse_mode: HTML
-        send_resolved: true
+        send_resolved: $resolved
         message: '{{ template "upside.telegram" . }}'
 EOF
-  fi
-  if [ -n "${SLACK_WEBHOOK_URL:-}" ]; then
-    cat <<EOF
+    fi
+    if [ -n "${SLACK_WEBHOOK_URL:-}" ]; then
+      cat <<EOF
     slack_configs:
       - api_url: '${SLACK_WEBHOOK_URL}'
-        send_resolved: true
+        send_resolved: $resolved
         title: '{{ template "upside.slack.title" . }}'
         text: '{{ template "upside.slack.text" . }}'
 EOF
-  fi
+    fi
+  done
   echo "  - name: deadmans-switch"
   if [ -n "${HEALTHCHECKS_PING_URL:-}" ]; then
     cat <<EOF
