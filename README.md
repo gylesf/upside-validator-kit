@@ -37,6 +37,7 @@ sudo ./node/install-upsided.sh
 sudo ./node/init-node.sh validator
 sudo ./node/status.sh                               # repeat until "catching up : false"
 sudo ./node/after-sync.sh
+sudo ./node/more-peers.sh                           # without a sentry: more peers, outbound only
 
 # 3. monitoring on the same server (asks for the Telegram token, Slack webhook, Healthchecks URL;
 #    Enter skips any of them, and re-running later asks again for what is missing)
@@ -55,8 +56,10 @@ sudo systemctl stop upsided
 sudo ./node/import-consensus-key.sh /root/priv_validator_key.json upvaloper1...
 sudo systemctl start upsided
 sudo ./monitor/setup-monitor.sh                     # so monitoring follows the real key
-#    b) not registered yet: print the pubkey for create-validator
-sudo ./node/show-validator-pubkey.sh
+#    b) not registered yet: register with this server's key (asks for the operator
+#       wallet's recovery phrase, holds it in RAM only, wipes it, sends nothing until "yes")
+sudo ./node/register-validator.sh --check            # no phrase: shows the chain's rules, simulates
+sudo ./node/register-validator.sh 0.10              # commission as a fraction (0.10 = 10%, 1 = 100%)
 ```
 
 Until step 5 the node follows the chain with a throwaway key and signs nothing.
