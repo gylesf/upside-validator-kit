@@ -44,6 +44,7 @@ cp kit.env.example kit.env && nano kit.env         # VALOPER and VALIDATOR_LABEL
 sudo ./monitor/setup-monitor.sh                     # optional: --chat <telegram group id>, skips the /start step
 sudo ./monitor/test-alert.sh
 sudo systemctl start upside-report
+sudo ./monitor/check-monitor.sh                     # one-screen health check, any time
 
 # 4. close public SSH once `ssh ubuntu@upside-validator` works over Tailscale
 sudo ./bootstrap/firewall.sh validator --lock-ssh
