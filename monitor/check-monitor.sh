@@ -3,12 +3,13 @@
 # Usage:  sudo ./monitor/check-monitor.sh
 source "$(dirname "$0")/../lib.sh"
 require_root
+set +e +o pipefail   # a read-only check: keep going past anything that fails
 
 SECRETS=/etc/upside-monitor/secrets.env
 # shellcheck disable=SC1090
 [ -f "$SECRETS" ] && . "$SECRETS"
-PROM=http://127.0.0.1:9090
-get() { curl -fsS --max-time 5 "$1" 2>/dev/null; }
+PROM=http://127.0.0.1:9095   # 9090 is the node gRPC
+get() { curl -fsS --max-time 5 "$1" 2>/dev/null || true; }
 yn() { if [ -n "$1" ]; then echo yes; else echo "NO (re-run setup-monitor.sh)"; fi; }
 
 log "Services"
@@ -58,7 +59,7 @@ fi
 
 log "Grafana"
 echo "  health             $(get http://127.0.0.1:3000/api/health | jq -r '.database // "not answering"' 2>/dev/null)"
-url="$(grep -s '^GRAFANA_URL=' /etc/upside-monitor/report.env | cut -d= -f2-)"
+url="$(grep -s '^GRAFANA_URL=' /etc/upside-monitor/report.env | cut -d= -f2- || true)"
 echo "  address            ${url:-not on Tailscale HTTPS yet}"
 
 log "Alert channels (values not shown)"
