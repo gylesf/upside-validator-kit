@@ -44,6 +44,7 @@ C=(--home "$T" --node "$RPC")                       # client flags: nothing touc
 K=(--keyring-backend test --keyring-dir "$T")
 q() { "$bin" query "$@" "${C[@]}" --output json; }
 py() { python3 -c "$1" "${@:2}"; }                   # big-number arithmetic
+errs() { grep -v -E '^[[:space:]]+-|^(Usage|Flags|Global Flags|Examples|Where)|^[[:space:]]*$|^  upsided|^[{}]|^[[:space:]]+"|^\$ |^where ' <<<"$1" | head -4 >&2; }
 
 # ------------------------------------------------------------ node and chain
 st="$(curl -fsS --max-time 5 http://127.0.0.1:26657/status)" || die "This node's RPC isn't answering. Is it running? sudo ./node/status.sh"
@@ -93,10 +94,49 @@ MINGP="$(q feemarket params 2>/dev/null | jq -r '.params.min_gas_price // "0"' |
 GP="$(py 'import sys,math; from decimal import Decimal as D; v=max(D(sys.argv[1]),D(sys.argv[2])); print(max(1, math.ceil(v*D("1.5"))))' "$BASE" "$MINGP")"
 TX=(tx staking create-validator "$J" --chain-id "$CHAIN_ID" "${C[@]}" --gas-prices "${GP}aup")
 
-errs() { grep -v -E '^[[:space:]]+-|^(Usage|Flags|Global Flags|Examples|Where)|^[[:space:]]*$|^  upsided|^[{}]|^[[:space:]]+"|^\$ |^where ' <<<"$1" | head -4 >&2; }
-sim="$("$bin" "${TX[@]}" --from "$ACC" --dry-run --gas auto 2>&1)" || { errs "$sim"; die "The chain would reject this transaction (see above)"; }
-EST="$(grep -o -E 'gas estimate: [0-9]+' <<<"$sim" | grep -o -E '[0-9]+$' || true)"
-[ -n "$EST" ] || { errs "$sim"; die "Couldn't read the gas estimate"; }
+# Simulate on this node with no key: build the unsigned transaction, then ask the
+# node what it would do with it (cosmos.tx.v1beta1.Service/Simulate).
+SEQ="$(q auth account "$ACC" 2>/dev/null | jq -r '[.. | objects | select(has("sequence")) | .sequence][0] // "0"' || echo 0)"
+"$bin" tx staking create-validator "$J" --home "$T" --from "$ACC" --gas-prices "${GP}aup" --gas 2000000 \
+  --generate-only --offline -a 0 -s "$SEQ" >"$T/unsigned.json" 2>"$T/err" || { errs "$(cat "$T/err")"; die "Couldn't build the transaction"; }
+jq --arg seq "$SEQ" '.auth_info.signer_infos=[{"public_key":null,"mode_info":{"single":{"mode":"SIGN_MODE_DIRECT"}},"sequence":$seq}] | .signatures=[""]' \
+  "$T/unsigned.json" >"$T/sim.json"
+TXB64="$("$bin" tx encode "$T/sim.json" --home "$T" 2>"$T/err")" || { errs "$(cat "$T/err")"; die "Couldn't encode the transaction"; }
+EST="$(python3 - "$TXB64" 2>"$T/err" <<'PYSIM'
+import base64, json, sys, urllib.request
+tx = base64.b64decode(sys.argv[1])
+def varint(n):
+    out = b""
+    while True:
+        b, n = n & 0x7F, n >> 7
+        if n: out += bytes([b | 0x80])
+        else: return out + bytes([b])
+def rd(b, i):
+    n = s = 0
+    while True:
+        c = b[i]; i += 1; n |= (c & 0x7F) << s; s += 7
+        if c < 0x80: return n, i
+req = b"\x12" + varint(len(tx)) + tx          # SimulateRequest.tx_bytes = 2
+url = ("http://127.0.0.1:26657/abci_query?path=%22/cosmos.tx.v1beta1.Service/Simulate%22&data=0x" + req.hex())
+r = json.load(urllib.request.urlopen(url, timeout=30))["result"]["response"]
+if int(r.get("code", 0)) != 0:
+    sys.exit(r.get("log") or json.dumps(r))
+v, i, gas = base64.b64decode(r.get("value") or ""), 0, 0
+while i < len(v):                               # SimulateResponse.gas_info = 1 {gas_used = 2}
+    key, i = rd(v, i)
+    if key & 7 == 2:
+        ln, i = rd(v, i); sub = v[i:i + ln]; i += ln
+        if key >> 3 == 1:
+            j = 0
+            while j < len(sub):
+                k, j = rd(sub, j); n, j = rd(sub, j)
+                if k >> 3 == 2: gas = n
+    elif key & 7 == 0: _, i = rd(v, i)
+    else: break
+print(gas)
+PYSIM
+)" || { errs "$(cat "$T/err")"; die "The chain would reject this transaction (see above)"; }
+[[ "$EST" =~ ^[1-9][0-9]*$ ]] || die "Couldn't read the gas estimate"
 GAS=$(( EST * 14 / 10 ))
 FEE_UP="$(py 'import sys; print(f"{int(sys.argv[1])*int(sys.argv[2])/1e18:.6f}")' "$GAS" "$GP")"
 
