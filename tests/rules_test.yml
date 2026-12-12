@@ -1,0 +1,182 @@
+rule_files:
+  - ../monitor/prometheus/rules/upside.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'cosmos_validator_watcher_is_jailed{chain_id="c",address="A",name="jyles"}'
+        values: '1x10'
+      - series: 'cosmos_validator_watcher_is_bonded{chain_id="c",address="A",name="jyles"}'
+        values: '0x10'
+      - series: 'cosmos_validator_watcher_missed_blocks_window{chain_id="c",address="A",name="jyles"}'
+        values: '50000x10'
+      - series: 'cosmos_validator_watcher_signed_blocks_window{chain_id="c"}'
+        values: '172800x10'
+      - series: 'cosmos_validator_watcher_min_signed_blocks_per_window{chain_id="c"}'
+        values: '0.5x10'
+      - series: 'cosmos_validator_watcher_consecutive_missed_blocks{chain_id="c",address="A",name="jyles"}'
+        values: '75x10'
+      - series: 'cosmos_validator_watcher_upgrade_plan{chain_id="c",version="v2.1.0",block="4660000"}'
+        values: '4660000x10'
+      - series: 'cosmos_validator_watcher_block_height{chain_id="c"}'
+        values: '4658000x10'
+      - series: 'cometbft_consensus_height{role="validator",instance="v:26660",job="cometbft"}'
+        values: '4657900x10'
+      - series: 'cometbft_p2p_peers{role="validator",instance="v:26660",job="cometbft"}'
+        values: '1x20'
+      - series: 'cometbft_p2p_peers{role="sentry",instance="s:26660",job="cometbft"}'
+        values: '8x20'
+      - series: 'cosmos_validator_watcher_vote{chain_id="c",address="A",name="jyles",proposal_id="7"}'
+        values: '0x20'
+      - series: 'up{job="node",role="validator",instance="v:9100"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ValidatorJailed
+        exp_alerts:
+          - exp_labels: {severity: critical, chain_id: c, address: A, name: jyles}
+            exp_annotations:
+              summary: "Validator jyles is JAILED"
+              description: "It has been removed from the active set and earns nothing. Fix the cause (node down, disk, peers), wait out the jail time, then send an unjail transaction from the operator wallet (runbook: Downtime and unjailing)."
+      - eval_time: 40m
+        alertname: ValidatorNotBonded
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ValidatorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, chain_id: c, address: A, name: jyles}
+            exp_annotations:
+              summary: "Validator jyles has missed 75 blocks in a row"
+              description: "About 75 blocks (~6 s each) without a signature. Check the validator machine and its node service now."
+      - eval_time: 1m
+        alertname: ValidatorMissingBlocks
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DowntimeAllowanceHalfUsed
+        exp_alerts:
+          - exp_labels: {severity: critical, chain_id: c, address: A, name: jyles}
+            exp_annotations:
+              summary: "jyles has used 57.87% of its downtime allowance"
+              description: "At 100% the validator is jailed and slashed 0.5%. Keep it signing until the window rolls forward."
+      - eval_time: 1m
+        alertname: UpgradeImminent
+        exp_alerts:
+          - exp_labels: {severity: warning, chain_id: c, version: v2.1.0, block: "4660000"}
+            exp_annotations:
+              summary: "Upgrade v2.1.0 is under ~5 hours away"
+              description: "Fewer than 3,000 blocks to height 4660000. Make sure the new binary is staged on every node."
+      - eval_time: 6m
+        alertname: NodeBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, role: validator, instance: "v:26660", job: cometbft}
+            exp_annotations:
+              summary: "validator node is 100 blocks behind the network"
+              description: "Usually peers or disk speed. Check: sudo ./node/status.sh"
+      - eval_time: 20m
+        alertname: LowPeers
+        exp_alerts:
+          - exp_labels: {severity: warning, role: validator, instance: "v:26660", job: cometbft}
+            exp_annotations:
+              summary: "validator has only 1 peer(s)"
+              description: "Connectivity is thin; one more failure would isolate it."
+      - eval_time: 10m
+        alertname: ValidatorNoPeers
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GovernanceVoteOpen
+        exp_alerts:
+          - exp_labels: {severity: info, chain_id: c, address: A, name: jyles, proposal_id: "7"}
+            exp_annotations:
+              summary: "Proposal 7 is open and jyles has not voted"
+              description: "Validators are expected to vote. Read it on explorer.mainnet.upside.net/proposals and vote from the operator wallet."
+      - eval_time: 4m
+        alertname: HostDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: node, role: validator, instance: "v:9100"}
+            exp_annotations:
+              summary: "validator machine is unreachable"
+              description: "Monitoring can't reach v:9100 over Tailscale for 3 minutes. The machine may be down, rebooting, or off the tailnet."
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {severity: none}
+            exp_annotations:
+              summary: "Monitoring pipeline heartbeat"
+              description: "Not a problem. Used for the dead-man's switch."
+      - eval_time: 9m
+        alertname: NodeHeightStuck
+        exp_alerts:
+          - exp_labels: {severity: critical, role: validator, instance: "v:26660", job: cometbft}
+            exp_annotations:
+              summary: "Block height on the validator hasn't moved for 7 minutes"
+              description: "Either this node is stuck or the whole chain is halted (for example at an upgrade height). Compare with explorer.mainnet.upside.net."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="upside-exporter",instance="127.0.0.1:9101"}'
+        values: '0x20'
+      - series: 'upside_own_earned_up_total{job="upside-exporter",instance="127.0.0.1:9101"}'
+        values: '100x200'
+      - series: 'cosmos_validator_watcher_is_bonded{chain_id="c",address="A",name="jyles"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NetworkExporterDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upside-exporter, instance: "127.0.0.1:9101"}
+            exp_annotations:
+              summary: "Network & earnings exporter can't read the chain"
+              description: "The network dashboard and earnings totals are frozen until this is fixed. Validator alerts still work. Check: journalctl -u upside-exporter -n 50"
+      - eval_time: 100m
+        alertname: RewardsNotGrowing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Your rewards haven't grown for over 2 hours"
+              description: "The validator is bonded but nothing new has been earned. Check that VALOPER in kit.env is your validator and that the exporter is reading the chain (journalctl -u upside-exporter -n 50)."
+
+  - interval: 1m
+    input_series:
+      - series: 'upside_upgrade_scheduled{job="node",role="validator",instance="v:9100"}'
+        values: '1x60'
+      - series: 'upside_upgrade_staged{job="node",role="validator",instance="v:9100",name="v3.0.0"}'
+        values: '0x60'
+      - series: 'upside_upgrade_height{job="node",role="validator",instance="v:9100",name="v3.0.0"}'
+        values: '4700000x60'
+      - series: 'cometbft_consensus_height{role="validator",instance="v:26660",job="cometbft"}'
+        values: '4698000x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: UpgradeNotStaged
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "A software upgrade is scheduled but its binary isn't ready"
+              description: "The automatic stager couldn't prepare it (see the Telegram message from it, or: sudo upside-auto-stage). Stage it by hand with ./node/stage-upgrade.sh before the upgrade height."
+      - eval_time: 2m
+        alertname: UpgradeImminentNotStaged
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Upgrade in under ~5 hours and the new binary is NOT staged"
+              description: "At the upgrade height the node will stop and wait for the new binary, missing every block until it has it. Stage it now: sudo ./node/stage-upgrade.sh <plan> <url> <sha256>"
+
+  # A delegation lands: one "new stake" message with the amount and the new total.
+  - interval: 1m
+    input_series:
+      - series: 'cosmos_validator_watcher_tokens{chain_id="c",address="A",name="95capital"}'
+        values: '99900x40 10099900x45'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: StakeIncreased
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: StakeIncreased
+        exp_alerts:
+          - exp_labels: {severity: info, chain_id: c, address: A, name: 95capital}
+            exp_annotations:
+              summary: "New stake on 95capital: +10M UP"
+              description: "Total stake is now 10.1M UP. Once it is over 500,000 UP, run /verify start in the Upside Discord."
+      - eval_time: 80m
+        alertname: StakeIncreased
+        exp_alerts: []
