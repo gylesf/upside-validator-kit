@@ -36,7 +36,7 @@ done
 : "${VALIDATOR_LABEL:=my-validator}"
 SENTRY_TS_IP="${SENTRY_TS_IP:-}"
 VALOPER="${VALOPER:-}"
-REPORT_TIME="${REPORT_TIME:-08:00}"
+REPORT_TIME="${REPORT_TIME:-08:00,20:00}"
 REPORT_TZ="${REPORT_TZ:-Europe/London}"
 MONITOR_TS_IP="$(tailscale_ip)"
 
@@ -307,7 +307,7 @@ else
   warn "tailscale serve is off. Turn on MagicDNS and HTTPS Certificates in Tailscale admin > DNS, then re-run this script."
 fi
 
-# ------------------------------------------------------------ daily report
+# ------------------------------------------------------------ status report
 install -m 755 "$DEST/report/daily-report.sh" /usr/local/bin/upside-daily-report
 cat >/etc/upside-monitor/report.env <<EOF
 VALOPER=$VALOPER
@@ -317,27 +317,15 @@ GRAFANA_URL=$([[ "$GRAFANA_URL" == https://* ]] && echo "$GRAFANA_URL")
 EOF
 cat >/etc/systemd/system/upside-report.service <<'EOF'
 [Unit]
-Description=Upside validator daily report
+Description=Upside validator status report
 After=network-online.target docker.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/upside-daily-report
 EOF
-cat >/etc/systemd/system/upside-report.timer <<EOF
-[Unit]
-Description=Daily Upside validator report
-
-[Timer]
-OnCalendar=*-*-* ${REPORT_TIME}:00 ${REPORT_TZ}
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-systemctl daemon-reload
-systemctl enable --now upside-report.timer >/dev/null
-ok "Daily report scheduled at ${REPORT_TIME} ${REPORT_TZ}"
+write_report_timer "$REPORT_TIME" "$REPORT_TZ"
+ok "Status report scheduled at ${REPORT_TIME//,/ and } ${REPORT_TZ}"
 
 cat <<EOF
 
@@ -347,7 +335,7 @@ cat <<EOF
               user: admin   password: in $SECRETS (GF_ADMIN_PASSWORD)
               dashboards: "Upside validator" and "Upside network & earnings"
    Test it  : sudo ./monitor/test-alert.sh      (sends a test alert)
-              sudo systemctl start upside-report (sends today's report now)
+              sudo systemctl start upside-report (sends a status report now)
 ------------------------------------------------------------------
 EOF
 if [ "$NO_CHANNEL" = 1 ] || [ -z "${HEALTHCHECKS_PING_URL:-}" ]; then
