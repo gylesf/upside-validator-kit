@@ -294,6 +294,9 @@ fi
 log "Starting the monitoring stack"
 docker compose pull -q
 docker compose up -d --remove-orphans
+# Their config files are mounted from here, so a re-run must restart them to load new settings
+# (new alert channels, scrape targets, rules); "up -d" leaves running containers alone.
+docker compose restart prometheus alertmanager >/dev/null
 ok "Stack running: $(docker compose ps --format '{{.Service}}' | tr '\n' ' ')"
 
 # Grafana over Tailscale HTTPS (only devices on your tailnet can reach it)
